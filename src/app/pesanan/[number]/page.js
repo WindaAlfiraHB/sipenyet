@@ -14,14 +14,18 @@ function OrderStatusContent() {
 
   async function simulatePayment(status) {
     if (!order?.payment?.transactionId) return;
-    const response = await fetch("/api/payments/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ transactionId: order.payment.transactionId, status }),
-    });
-    const data = await response.json();
-    if (!response.ok) return setError(data.error);
-    setOrder(data.order);
+    try {
+      const response = await fetch("/api/payments/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionId: order.payment.transactionId, status }),
+      });
+      const data = await response.json();
+      if (!response.ok) return setError(data.error);
+      setOrder(data.order);
+    } catch (error) {
+      setError(error.message || "Gagal memperbarui status pembayaran.");
+    }
   }
 
   const load = useCallback(async () => {
@@ -30,6 +34,7 @@ function OrderStatusContent() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setOrder(data.order);
+      setError("");
     } catch (error) { setError(error.message); }
   }, [number, token]);
 
@@ -42,9 +47,14 @@ function OrderStatusContent() {
   if (error) return <main className="status-page"><div className="empty-state">{error}</div></main>;
   if (!order) return <main className="status-page"><div className="loading">Memuat pesanan...</div></main>;
 
-  const statusIndex = ["DITERIMA", "DIPROSES", "SELESAI"].indexOf(order.status);
+  const awaitingCashConfirmation = order.payment.method === "Tunai"
+    && order.payment.status !== "DIBAYAR"
+    && order.status === "DITERIMA";
+  const statusIndex = awaitingCashConfirmation ? -1 : ["DITERIMA", "DIPROSES", "SELESAI"].indexOf(order.status);
   const total = order.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-  const statusLabel = { DITERIMA: "Pesanan Diterima", DIPROSES: "Sedang Dimasak", SELESAI: "Pesanan Selesai", DIBATALKAN: "Pesanan Dibatalkan" }[order.status];
+  const statusLabel = awaitingCashConfirmation
+    ? "Menunggu Konfirmasi Tunai"
+    : { DITERIMA: "Pesanan Diterima", DIPROSES: "Sedang Dimasak", SELESAI: "Pesanan Selesai", DIBATALKAN: "Pesanan Dibatalkan" }[order.status] || "Status Pesanan";
 
   return (
     <main className="status-page">
@@ -53,7 +63,17 @@ function OrderStatusContent() {
         <div className={`status-icon ${order.status.toLowerCase()}`}>{order.status === "SELESAI" ? <Check /> : order.status === "DIPROSES" ? <ChefHat /> : <Clock3 />}</div>
         <span className="order-number">Pesanan #{order.number}</span>
         <h2>{statusLabel}</h2>
-        <p>{order.status === "SELESAI" ? "Pesanan sudah siap. Silakan ambil atau nikmati di meja." : "Pembaruan status ditampilkan otomatis."}</p>
+        <p>{awaitingCashConfirmation
+          ? "Pesanan akan diteruskan ke dapur setelah pembayaran tunai dikonfirmasi."
+          : order.status === "SELESAI"
+          ? "Pesanan sudah siap. Silakan ambil atau nikmati di meja."
+          : order.status === "DIBATALKAN"
+            ? order.cancellationReason || "Pesanan dibatalkan."
+            : order.payment.status === "GAGAL"
+              ? "Pembayaran gagal. Pesanan dibatalkan dan stok dikembalikan."
+              : order.payment.status === "KEDALUWARSA"
+                ? "Waktu pembayaran habis. Pesanan dibatalkan dan stok dikembalikan."
+                : "Pembaruan status ditampilkan otomatis."}</p>
 
         {order.status !== "DIBATALKAN" && (
           <div className="status-timeline">
@@ -79,11 +99,13 @@ function OrderStatusContent() {
             </div>
             {order.payment.paymentUrl ? (
               <a className="qris-fallback" style={{ maxWidth: 240 }} href={order.payment.paymentUrl} target="_blank" rel="noopener noreferrer">Buka Halaman Pembayaran DOKU</a>
-            ) : (
+            ) : order.payment.mode === "BETA" ? (
               <div className="beta-actions">
                 <button type="button" onClick={() => simulatePayment("paid")}>Simulasi Dibayar</button>
                 <button type="button" onClick={() => simulatePayment("failed")}>Simulasi Gagal</button>
               </div>
+            ) : (
+              <p>Pautan pembayaran tidak tersedia. Silakan hubungi kasir sebelum melakukan pembayaran.</p>
             )}
           </div>
         )}

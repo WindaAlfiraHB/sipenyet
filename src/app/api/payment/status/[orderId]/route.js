@@ -1,20 +1,14 @@
 import { pool } from "@/lib/db";
 import { syncDokuPaymentStatus } from "@/lib/doku-sync";
-
-const STATUS_MAP = {
-  MENUNGGU: "PENDING",
-  BELUM_DIBAYAR: "PENDING",
-  DIBAYAR: "PAID",
-  KEDALUWARSA: "EXPIRED",
-  GAGAL: "EXPIRED",
-  DIKEMBALIKAN: "REFUNDED",
-};
+import { toPublicPaymentStatus } from "@/lib/payment-status";
+import { expireUnpaidQrisOrders } from "@/lib/store";
 
 export async function GET(request, { params }) {
   try {
     const { orderId } = await params;
     const result = await pool.query(`
-      SELECT o."id", o."number", p."status" AS "paymentStatus", pt."gatewayId"
+      SELECT o."id", o."number", p."status" AS "paymentStatus", p."method" AS "paymentMethod",
+             o."trackingToken",pt."gatewayId"
       FROM "Order" o
       LEFT JOIN "Payment" p ON p."orderId" = o."id"
       LEFT JOIN "PaymentTransaction" pt ON pt."paymentId" = p."id"
@@ -23,6 +17,10 @@ export async function GET(request, { params }) {
     `, [String(orderId)]);
     const row = result.rows[0];
     if (!row) return Response.json({ error: "Pesanan tidak ditemukan" }, { status: 404 });
+    const token = new URL(request.url).searchParams.get("token");
+    if (!token || token !== row.trackingToken) {
+      return Response.json({ error: "Token pelacakan tidak valid" }, { status: 403 });
+    }
 
     let paymentStatus = row.paymentStatus;
     const synced = await syncDokuPaymentStatus({
@@ -32,11 +30,15 @@ export async function GET(request, { params }) {
       paymentStatus,
     });
     if (synced) paymentStatus = synced;
+    if (row.paymentMethod === "QRIS") {
+      const expired = await expireUnpaidQrisOrders(row.id);
+      if (expired) paymentStatus = "KEDALUWARSA";
+    }
 
     return Response.json({
       orderId: row.id,
       orderNumber: row.number,
-      status: STATUS_MAP[paymentStatus] || "PENDING",
+      status: toPublicPaymentStatus(paymentStatus),
       paymentStatus,
     });
   } catch (error) {

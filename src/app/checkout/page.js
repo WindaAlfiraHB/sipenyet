@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { ArrowLeft, Minus, Plus, Trash2, Banknote, QrCode, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Minus, Plus, Trash2, Banknote, QrCode, CheckCircle2, Info } from "lucide-react";
 import { useCart } from "@/lib/cart-store";
 
 export default function CheckoutPage() {
@@ -34,6 +34,15 @@ export default function CheckoutPage() {
     router.push("/customers");
   }
 
+  function reorderAfterPaymentFailure() {
+    if (qris?.items) {
+      setCart(Object.fromEntries(qris.items.map((item) => [item.id, item])));
+    }
+    pendingOrderRef.current = null;
+    idempotencyKeyRef.current = null;
+    setQris(null);
+  }
+
   async function submitOrder() {
     setError("");
     if (service === "DINE_IN" && !table.trim()) return setError("Nomor meja wajib diisi.");
@@ -62,8 +71,12 @@ export default function CheckoutPage() {
           number: data.order.number,
           token: data.order.trackingToken,
           amount: data.order.payment.amount,
+          paymentMethod: payment,
           table: service === "DINE_IN" ? table.trim() : "",
         };
+      }
+      if (order.paymentMethod && order.paymentMethod !== payment) {
+        throw new Error("Metode pembayaran pesanan yang sudah dibuat tidak dapat diubah. Selesaikan QRIS atau gunakan tombol coba lagi.");
       }
 
       if (payment !== "QRIS") {
@@ -77,7 +90,7 @@ export default function CheckoutPage() {
       try {
         qrisResponse = await fetch("/api/payment/qris", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Tracking-Token": order.token },
           body: JSON.stringify({ orderId: order.id, amount: order.amount }),
         });
       } catch {
@@ -92,12 +105,13 @@ export default function CheckoutPage() {
           number: order.number,
           token: order.token,
           table: order.table,
+          items,
         });
         return;
       }
       setCart({});
       pendingOrderRef.current = null;
-      setQris({ ...qrisData, number: order.number, token: order.token, table: order.table, status: "PENDING" });
+      setQris({ ...qrisData, number: order.number, token: order.token, table: order.table, items, status: "PENDING" });
     } catch (error) {
       setError(error.message);
     } finally {
@@ -109,10 +123,10 @@ export default function CheckoutPage() {
     if (!qris || qris.status !== "PENDING") return;
     const timer = setInterval(async () => {
       try {
-        const response = await fetch(`/api/payment/status/${encodeURIComponent(qris.partnerReferenceNo)}`, { cache: "no-store" });
+        const response = await fetch(`/api/payment/status/${encodeURIComponent(qris.partnerReferenceNo)}?token=${encodeURIComponent(qris.token)}`, { cache: "no-store" });
         if (!response.ok) return;
         const data = await response.json();
-        if (["PAID", "EXPIRED", "REFUNDED"].includes(data.status)) {
+        if (["PAID", "FAILED", "EXPIRED", "REFUNDED"].includes(data.status)) {
           setQris((current) => (current ? { ...current, status: data.status } : current));
         }
       } catch {
@@ -124,14 +138,18 @@ export default function CheckoutPage() {
 
   async function simulateQrisPaid() {
     if (!qris) return;
-    const response = await fetch("/api/payments/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ transactionId: qris.referenceNo, status: "paid" }),
-    });
-    const data = await response.json();
-    if (!response.ok) return setError(data.error);
-    setQris((current) => (current ? { ...current, status: "PAID" } : current));
+    try {
+      const response = await fetch("/api/payments/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionId: qris.referenceNo, status: "paid" }),
+      });
+      const data = await response.json();
+      if (!response.ok) return setError(data.error);
+      setQris((current) => (current ? { ...current, status: "PAID" } : current));
+    } catch (error) {
+      setError(error.message || "Gagal memperbarui status pembayaran.");
+    }
   }
 
   return (
@@ -185,6 +203,15 @@ export default function CheckoutPage() {
               <button className={payment === "Tunai" ? "selected" : ""} onClick={() => setPayment("Tunai")}><Banknote size={22} /><div><strong>Tunai</strong><small>Bayar di kasir</small></div>{payment === "Tunai" && <CheckCircle2 size={18} />}</button>
               <button className={payment === "QRIS" ? "selected" : ""} onClick={() => setPayment("QRIS")}><QrCode size={22} /><div><strong>QRIS</strong><small>Scan dengan aplikasi bank</small></div>{payment === "QRIS" && <CheckCircle2 size={18} />}</button>
             </div>
+            {payment === "Tunai" && (
+              <div className="cash-payment-notice" role="status" aria-live="polite">
+                <span><Info size={14} /></span>
+                <div>
+                  <strong>Pemberitahuan Pembayaran Tunai</strong>
+                  <p>Setelah menekan <b>Buat Pesanan</b>, silakan langsung menuju kasir dan tunjukkan nomor pesanan Anda. <b>Pesanan akan diproses oleh dapur setelah pembayaran dikonfirmasi oleh kasir.</b></p>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -201,7 +228,7 @@ export default function CheckoutPage() {
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <div className="qris-payment-card">
             <div className="qris-brand"><QrCode size={20} /> QRIS</div>
-            <h2>{qris.status === "PAID" ? "Pembayaran Berhasil" : qris.status === "ERROR" ? "Pembayaran Gagal Dibuat" : qris.paymentUrl ? "Pembayaran QRIS DOKU" : "Scan QRIS untuk Membayar"}</h2>
+            <h2>{qris.status === "PAID" ? "Pembayaran Berhasil" : qris.status === "ERROR" || qris.status === "FAILED" ? "Pembayaran Gagal" : qris.status === "EXPIRED" ? "QRIS Kedaluwarsa" : qris.status === "REFUNDED" ? "Pembayaran Dikembalikan" : qris.paymentUrl ? "Pembayaran QRIS DOKU" : "Scan QRIS untuk Membayar"}</h2>
             <p className="qris-sub">Pesanan #{qris.number}{qris.table ? ` · Meja ${qris.table}` : ""}</p>
 
             {qris.status === "PENDING" && (
@@ -237,15 +264,19 @@ export default function CheckoutPage() {
             {qris.status === "PAID" && (
               <div className="qris-status paid">Pembayaran diterima. Terima kasih!</div>
             )}
-            {(qris.status === "EXPIRED" || qris.status === "REFUNDED") && (
-              <div className="qris-status expired">Pembayaran tidak berhasil atau kedaluwarsa.</div>
+            {(qris.status === "FAILED" || qris.status === "EXPIRED") && (
+              <div className="qris-status expired">{qris.status === "EXPIRED" ? "Waktu pembayaran telah habis. Pesanan dibatalkan dan stok dikembalikan." : "Pembayaran gagal. Pesanan dibatalkan dan stok dikembalikan."}</div>
+            )}
+            {qris.status === "REFUNDED" && (
+              <div className="qris-status expired">Pembayaran telah dikembalikan. Buat pesanan baru bila masih ingin memesan.</div>
             )}
 
             <button className="qris-close" onClick={() => {
               if (qris.status === "PAID") router.push(`/pesanan/${qris.number}?token=${encodeURIComponent(qris.token)}`);
+              else if (["FAILED", "EXPIRED", "REFUNDED"].includes(qris.status)) reorderAfterPaymentFailure();
               else setQris(null);
             }}>
-              {qris.status === "PAID" ? "Lihat Pesanan" : "Tutup"}
+              {qris.status === "PAID" ? "Lihat Pesanan" : ["FAILED", "EXPIRED", "REFUNDED"].includes(qris.status) ? "Pesan Lagi" : "Tutup"}
             </button>
           </div>
         </div>

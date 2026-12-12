@@ -15,7 +15,12 @@ export async function GET(request) {
   if (!session || !["ADMIN", "DAPUR"].includes(session.role)) {
     return Response.json({ error: "Akses ditolak" }, { status: 403 });
   }
-  return Response.json({ orders: await getOrders() });
+  const orders = await getOrders();
+  return Response.json({
+    orders: session.role === "DAPUR"
+      ? orders.filter((order) => order.payment?.status === "DIBAYAR")
+      : orders,
+  });
 }
 
 export async function POST(request) {

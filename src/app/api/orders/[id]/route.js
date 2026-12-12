@@ -1,4 +1,4 @@
-import { getOrderByNumber } from "@/lib/store";
+import { expireUnpaidQrisOrders, getOrderByNumber } from "@/lib/store";
 import { syncDokuPaymentStatus } from "@/lib/doku-sync";
 
 export async function GET(request, { params }) {
@@ -16,10 +16,12 @@ export async function GET(request, { params }) {
     gatewayId: order.payment?.transactionId,
     paymentStatus: order.payment?.status,
   });
-  if (synced) {
+  if (synced || order.payment?.method === "QRIS") {
+    if (order.payment?.method === "QRIS") await expireUnpaidQrisOrders(order.id);
     const refreshed = await getOrderByNumber(id);
     if (refreshed) order = refreshed;
   }
+  if (order.payment) order.payment.mode = process.env.PAYMENT_GATEWAY_MODE === "BETA" ? "BETA" : "DOKU";
 
   return Response.json({ order });
 }

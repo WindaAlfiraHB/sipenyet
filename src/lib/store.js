@@ -109,7 +109,7 @@ export async function createOrder(payload) {
     }
     const amount = items.reduce((total, item) => total + item.quantity * item.unitPrice, 0);
     const orderId = randomUUID();
-    const number = `SP-${String(Date.now()).slice(-4)}`;
+    const number = `SP-${Date.now().toString(36).toUpperCase()}-${orderId.slice(0, 8).toUpperCase()}`;
     const trackingToken = randomUUID();
     const now = new Date();
    await client.query(`
@@ -156,12 +156,22 @@ export async function updateOrderStatus(id, status, reason, actor) {
   try {
     await client.query("BEGIN");
     const orderResult = await client.query(`
-      SELECT "id","number","status" FROM "Order" WHERE "id"=$1 FOR UPDATE
+      SELECT o."id",o."number",o."status",p."method" AS "paymentMethod",p."status" AS "paymentStatus"
+      FROM "Order" o
+      JOIN "Payment" p ON p."orderId"=o."id"
+      WHERE o."id"=$1
+      FOR UPDATE OF o,p
     `, [id]);
     if (!orderResult.rows.length) throw new Error("Pesanan tidak ditemukan");
     const order = orderResult.rows[0];
     const allowed = { DITERIMA: ["DIPROSES", "DIBATALKAN"], DIPROSES: ["SELESAI", "DIBATALKAN"], SELESAI: [], DIBATALKAN: [] };
     if (!allowed[order.status]?.includes(status)) throw new Error("Transisi status tidak valid");
+    if (["DIPROSES", "SELESAI"].includes(status) && order.paymentStatus !== "DIBAYAR") {
+      throw new Error("Pesanan hanya dapat diproses setelah pembayaran dikonfirmasi.");
+    }
+    if (status === "DIBATALKAN" && order.paymentMethod !== "Tunai") {
+      throw new Error("Pembatalan manual hanya tersedia untuk pesanan Tunai.");
+    }
     if (status === "DIBATALKAN" && order.status === "DITERIMA") {
       await restoreInventoryForCancelledOrder(client, {
         orderId: id,
@@ -205,10 +215,20 @@ export async function confirmPayment(id) {
   const result = await pool.query(`
     UPDATE "Payment" p SET "status"='DIBAYAR'
     FROM "Order" o
-    WHERE p."orderId"=o."id" AND o."id"=$1
+    WHERE p."orderId"=o."id"
+      AND o."id"=$1
+      AND o."status"='DITERIMA'
+      AND p."method"='Tunai'
+      AND p."status"='BELUM_DIBAYAR'
     RETURNING p."id"
   `, [id]);
-  if (!result.rowCount) throw new Error("Pesanan tidak ditemukan");
+  if (!result.rowCount) {
+    const order = await getOrderById(id);
+    if (!order) throw new Error("Pesanan tidak ditemukan");
+    if (order.payment.method !== "Tunai") throw new Error("Konfirmasi manual hanya tersedia untuk pesanan Tunai.");
+    if (order.payment.status === "DIBAYAR") return order;
+    throw new Error("Pesanan tidak lagi menunggu konfirmasi tunai.");
+  }
   await logAudit("PEMBAYARAN", `Mengonfirmasi pembayaran pesanan ${id}`);
   return getOrderById(id);
 }
@@ -232,10 +252,11 @@ export async function updateGatewayPaymentStatus(orderId, gatewayId, paymentStat
     if (current.gatewayId !== gatewayId) throw new Error("Referensi transaksi pembayaran tidak cocok.");
 
     const currentTerminal = ["DIBAYAR", "DIKEMBALIKAN"].includes(current.paymentStatus);
+    const currentFailed = ["GAGAL", "KEDALUWARSA"].includes(current.paymentStatus);
     const incomingPending = ["MENUNGGU", "BELUM_DIBAYAR"].includes(paymentStatus);
     if (
       (currentTerminal && paymentStatus !== "DIKEMBALIKAN" && paymentStatus !== current.paymentStatus)
-      || (["GAGAL", "KEDALUWARSA"].includes(current.paymentStatus) && incomingPending)
+      || (currentFailed && !["DIBAYAR", "DIKEMBALIKAN", current.paymentStatus].includes(paymentStatus))
     ) {
       await client.query("COMMIT");
       return getOrderById(orderId);
@@ -288,7 +309,7 @@ export async function updateGatewayPaymentStatus(orderId, gatewayId, paymentStat
   }
 }
 
-export async function expireUnpaidQrisOrders() {
+export async function expireUnpaidQrisOrders(orderId = null) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -297,14 +318,21 @@ export async function expireUnpaidQrisOrders() {
       SELECT o."id",o."number",o."status",p."id" AS "paymentId",pt."gatewayId"
       FROM "Order" o
       JOIN "Payment" p ON p."orderId"=o."id"
-      JOIN "PaymentTransaction" pt ON pt."paymentId"=p."id"
+      LEFT JOIN "PaymentTransaction" pt ON pt."paymentId"=p."id"
       WHERE o."status"='DITERIMA'
+        AND p."method"='QRIS'
         AND p."status"='MENUNGGU'
-        AND pt."expiresAt" IS NOT NULL
-        AND pt."expiresAt" <= $1
-      ORDER BY pt."expiresAt",o."id"
-      FOR UPDATE OF o,p,pt SKIP LOCKED
-    `, [now]);
+        AND (
+          (pt."id" IS NULL AND o."createdAt" <= $1::timestamptz - INTERVAL '15 minutes')
+          OR (
+            pt."id" IS NOT NULL
+            AND COALESCE(pt."expiresAt",pt."createdAt" + INTERVAL '60 minutes') <= $2::timestamp
+          )
+        )
+        AND ($3::text IS NULL OR o."id"=$3)
+      ORDER BY o."createdAt",o."id"
+      FOR UPDATE OF o,p SKIP LOCKED
+    `, [now, now, orderId]);
 
     for (const order of expiredResult.rows) {
       await restoreInventoryForCancelledOrder(client, {
@@ -317,8 +345,8 @@ export async function expireUnpaidQrisOrders() {
       `, [order.paymentId]);
       await client.query(`
         UPDATE "PaymentTransaction" SET "status"='expired',"updatedAt"=$1
-        WHERE "gatewayId"=$2
-      `, [now, order.gatewayId]);
+        WHERE "paymentId"=$2
+      `, [now, order.paymentId]);
       await client.query(`
         UPDATE "Order"
         SET "status"='DIBATALKAN',"cancellationReason"='Pembayaran QRIS kedaluwarsa sebelum diproses',"updatedAt"=$1

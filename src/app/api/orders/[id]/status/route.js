@@ -12,6 +12,9 @@ export async function PATCH(request, { params }) {
     if (!["DIPROSES", "SELESAI", "DIBATALKAN"].includes(status)) {
       return Response.json({ error: "Status tidak valid" }, { status: 400 });
     }
+    if (status === "DIBATALKAN" && session.role !== "ADMIN") {
+      return Response.json({ error: "Hanya Admin yang dapat membatalkan pesanan" }, { status: 403 });
+    }
     const order = await updateOrderStatus(id, status, reason, session.name);
     return Response.json({ order });
   } catch (error) {

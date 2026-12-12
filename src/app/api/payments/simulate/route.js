@@ -5,10 +5,13 @@ export async function POST(request) {
   if (process.env.PAYMENT_GATEWAY_MODE !== "BETA") {
     return Response.json({ error: "Simulasi pembayaran hanya tersedia dalam mode beta" }, { status: 403 });
   }
-  const body = await request.json();
-  const transactionId = body.transactionId;
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ error: "Payload simulasi tidak valid" }, { status: 400 });
+  }
+  const transactionId = typeof body.transactionId === "string" ? body.transactionId.trim() : "";
   const statusMap = { paid: "DIBAYAR", failed: "GAGAL", expired: "KEDALUWARSA" };
-  if (!transactionId || !statusMap[body.status]) {
+  if (!transactionId || !Object.hasOwn(statusMap, body.status)) {
     return Response.json({ error: "transactionId dan status valid diperlukan" }, { status: 400 });
   }
   const result = await pool.query(`

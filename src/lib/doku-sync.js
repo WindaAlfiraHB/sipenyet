@@ -1,4 +1,5 @@
 import { checkCheckoutStatus } from "@/lib/doku-checkout";
+import { mapGatewayPaymentStatus } from "@/lib/payment-status";
 import { updateGatewayPaymentStatus } from "@/lib/store";
 
 const lastSync = new Map();
@@ -12,13 +13,10 @@ export async function syncDokuPaymentStatus({ id, number, gatewayId, paymentStat
   lastSync.set(id, Date.now());
   try {
     const check = await checkCheckoutStatus(number);
-    if (check.status === "SUCCESS") {
-      await updateGatewayPaymentStatus(id, gatewayId, "DIBAYAR", "paid");
-      return "DIBAYAR";
-    }
-    if (check.status === "EXPIRED") {
-      await updateGatewayPaymentStatus(id, gatewayId, "KEDALUWARSA", "expired");
-      return "KEDALUWARSA";
+    const mapped = mapGatewayPaymentStatus(check.status);
+    if (mapped && mapped[0] !== "MENUNGGU" && mapped[0] !== paymentStatus) {
+      await updateGatewayPaymentStatus(id, gatewayId, mapped[0], mapped[1]);
+      return mapped[0];
     }
   } catch (error) {
     console.error("[DOKU] sync status gagal:", error.message);

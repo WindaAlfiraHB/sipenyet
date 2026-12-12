@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { mapGatewayPaymentStatus } from "@/lib/payment-status";
 import { updateGatewayPaymentStatus } from "@/lib/store";
 import { pool } from "@/lib/db";
 
@@ -45,32 +46,6 @@ function verifyDokuNotification(request, rawBody) {
   const stringToSign = `POST:${requestTarget}:${accessToken}:${bodyHash}:${timestamp}`;
   const expected = createHmac("sha512", secretKey).update(stringToSign).digest("base64");
   return matchesSignature(expected, snapSignature);
-}
-
-function getDokuPaymentStatus(body) {
-  const value = String(
-    body.latestTransactionStatus
-      ?? body.transaction?.status
-      ?? body.status
-      ?? "",
-  ).toLowerCase();
-  const statusMap = {
-    "00": ["DIBAYAR", "paid"],
-    success: ["DIBAYAR", "paid"],
-    paid: ["DIBAYAR", "paid"],
-    "03": ["MENUNGGU", "pending"],
-    pending: ["MENUNGGU", "pending"],
-    "04": ["DIKEMBALIKAN", "refunded"],
-    refunded: ["DIKEMBALIKAN", "refunded"],
-    "05": ["GAGAL", "cancelled"],
-    cancelled: ["GAGAL", "cancelled"],
-    canceled: ["GAGAL", "cancelled"],
-    "06": ["GAGAL", "failed"],
-    failed: ["GAGAL", "failed"],
-    failure: ["GAGAL", "failed"],
-    expired: ["KEDALUWARSA", "expired"],
-  };
-  return statusMap[value] || null;
 }
 
 export async function POST(request) {
@@ -138,7 +113,9 @@ export async function POST(request) {
   let paymentStatus;
   let transactionStatus;
   if (dokuMode) {
-    const paymentStatusResult = getDokuPaymentStatus(body);
+    const paymentStatusResult = mapGatewayPaymentStatus(
+      body.latestTransactionStatus ?? body.transaction?.status ?? body.status,
+    );
     if (!paymentStatusResult) {
       return Response.json({ error: "Status transaksi DOKU tidak didukung" }, { status: 400 });
     }
@@ -149,19 +126,7 @@ export async function POST(request) {
       return Response.json({ error: "Nominal notifikasi tidak cocok dengan pesanan" }, { status: 400 });
     }
   } else {
-    const statusName = String(body.status || body.data?.status || "").toLowerCase();
-    const statusMap = {
-      paid: ["DIBAYAR", "paid"],
-      success: ["DIBAYAR", "paid"],
-      succeeded: ["DIBAYAR", "paid"],
-      dibayar: ["DIBAYAR", "paid"],
-      failed: ["GAGAL", "failed"],
-      failure: ["GAGAL", "failed"],
-      gagal: ["GAGAL", "failed"],
-      expired: ["KEDALUWARSA", "expired"],
-      kedaluwarsa: ["KEDALUWARSA", "expired"],
-    };
-    const statusResult = statusMap[statusName];
+    const statusResult = mapGatewayPaymentStatus(body.status || body.data?.status);
     if (!statusResult) return Response.json({ error: "Status transaksi tidak didukung" }, { status: 400 });
     [paymentStatus, transactionStatus] = statusResult;
   }

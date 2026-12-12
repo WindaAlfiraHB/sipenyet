@@ -51,10 +51,7 @@ export default function KitchenPage() {
       return;
     }
     const data = await response.json();
-    // Pesanan QRIS baru tampil di dapur setelah pembayaran lunas.
-    const nextOrders = (data.orders || []).filter(
-      (order) => order.payment?.method !== "QRIS" || order.payment?.status === "DIBAYAR",
-    );
+    const nextOrders = (data.orders || []).filter((order) => order.payment?.status === "DIBAYAR");
     setOrders(nextOrders);
 
     if (knownOrderIdsRef.current === null) {
@@ -108,13 +105,13 @@ export default function KitchenPage() {
     setVoice((current) => !current);
   }
 
-  async function changeStatus(order, status, reason) {
+  async function changeStatus(order, status) {
     setUpdatingOrderId(order.id);
     try {
       const response = await authFetch(`/api/orders/${order.id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, reason }),
+        body: JSON.stringify({ status }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Status pesanan gagal diperbarui");
@@ -122,20 +119,13 @@ export default function KitchenPage() {
       setNoticeError(false);
       setNotice(status === "DIPROSES"
         ? `Pesanan ${order.number} mulai dimasak`
-        : status === "SELESAI"
-          ? `Pesanan ${order.number} selesai`
-          : `Pesanan ${order.number} ditolak`);
+        : `Pesanan ${order.number} selesai`);
     } catch (error) {
       setNoticeError(true);
       setNotice(error.message);
     } finally {
       setUpdatingOrderId(null);
     }
-  }
-
-  function rejectOrder(order) {
-    if (!window.confirm(`Tolak pesanan ${order.number}?`)) return;
-    changeStatus(order, "DIBATALKAN", "Ditolak oleh Staf Dapur");
   }
 
   async function speak(order, manual = true) {
@@ -311,7 +301,6 @@ export default function KitchenPage() {
               <footer>
                 <button className="sound-button" onClick={() => speak(order)}><Volume2 size={17} /><RotateCcw size={13} /></button>
                 {order.status === "DITERIMA" && <>
-                  <button className="reject-button" onClick={() => rejectOrder(order)} disabled={updatingOrderId === order.id}>Tolak</button>
                   <button className="process-button" onClick={() => changeStatus(order, "DIPROSES")} disabled={updatingOrderId === order.id}>{updatingOrderId === order.id ? "Memproses..." : "Mulai Proses"}</button>
                 </>}
                 {order.status === "DIPROSES" && <button className="finish-button" onClick={() => changeStatus(order, "SELESAI")} disabled={updatingOrderId === order.id}><CheckCircle2 size={17} />{updatingOrderId === order.id ? "Memproses..." : "Selesai"}</button>}

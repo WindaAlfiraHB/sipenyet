@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authFetch } from "@/lib/client-auth";
+import ShowMore from "./show-more";
 import "./inventory-panel.css";
 
 const movementTypes = [
@@ -216,7 +217,9 @@ export default function InventoryPanel() {
             <table>
               <thead><tr><th>Bahan</th><th>Stok saat ini</th><th>Batas minimum</th><th>Status</th><th>Aksi</th></tr></thead>
               <tbody>
-                {ingredients.map((ingredient) => {
+              <ShowMore
+                items={ingredients}
+                renderItem={(ingredient) => {
                   const low = ingredient.quantity <= ingredient.minimum;
                   return (
                     <tr key={ingredient.id}>
@@ -230,7 +233,9 @@ export default function InventoryPanel() {
                       </td>
                     </tr>
                   );
-                })}
+                  }}
+                  renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>}
+                />
               </tbody>
             </table>
           </div>
@@ -254,7 +259,10 @@ export default function InventoryPanel() {
           <table>
             <thead><tr><th>Bahan</th><th>Saldo awal</th><th>Masuk</th><th>Pesanan</th><th>Pemakaian manual</th><th>Terbuang</th><th>Pengembalian</th><th>Opname ±</th><th>Saldo akhir</th></tr></thead>
             <tbody>
-              {summary.map((item) => (
+              <ShowMore
+                key={date}
+                items={summary}
+                renderItem={(item) => (
                 <tr key={item.ingredientId}>
                   <td><strong>{item.name}</strong></td>
                   <td>{formatQuantity(item.opening)} {item.unit}</td>
@@ -266,7 +274,9 @@ export default function InventoryPanel() {
                   <td className={item.adjustment >= 0 ? "inventory-positive" : "inventory-negative"}>{item.adjustment > 0 ? "+" : ""}{formatQuantity(item.adjustment)}</td>
                   <td><strong>{formatQuantity(item.closing)} {item.unit}</strong></td>
                 </tr>
-              ))}
+                )}
+                renderMore={(remaining, onClick, expanded) => <tr><td colSpan={9}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>}
+              />
               {!summary.length && <tr><td colSpan="9">Belum ada bahan untuk direkap.</td></tr>}
             </tbody>
           </table>
@@ -285,7 +295,10 @@ export default function InventoryPanel() {
           <table>
             <thead><tr><th>Waktu</th><th>Bahan</th><th>Jenis</th><th>Perubahan</th><th>Saldo setelah</th><th>Pesanan / Petugas</th><th>Catatan</th></tr></thead>
             <tbody>
-              {history.map((item) => (
+              <ShowMore
+                key={date}
+                items={history}
+                renderItem={(item) => (
                 <tr key={item.id}>
                   <td>{new Date(item.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</td>
                   <td>{item.name}</td>
@@ -295,7 +308,9 @@ export default function InventoryPanel() {
                   <td>{item.orderNumber || item.createdBy || "—"}</td>
                   <td>{item.note || "—"}</td>
                 </tr>
-              ))}
+                )}
+                renderMore={(remaining, onClick, expanded) => <tr><td colSpan={7}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>}
+              />
               {!history.length && <tr><td colSpan="7">Belum ada transaksi pada tanggal ini.</td></tr>}
             </tbody>
           </table>

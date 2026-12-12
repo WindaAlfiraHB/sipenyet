@@ -395,6 +395,12 @@
   text-align: left;
 }
 
+.notification-list > .notification-load-more {
+  display: block;
+  margin: 4px auto 0;
+  text-align: center;
+}
+
 .notification-list button:hover {
   border-color: var(--red);
   background: #fff8f5;
@@ -468,11 +474,171 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.orders-subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.orders-filters {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  margin: 0 0 12px;
+  padding: 2px 0 6px;
+}
+
+.orders-filters button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 11px;
+  background: white;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.orders-filters button.active {
+  border-color: var(--red);
+  background: #fff1ed;
+  color: var(--red-dark);
+}
+
+.orders-filters button span {
+  display: grid;
+  min-width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 999px;
+  background: #f3f0ed;
+  color: var(--ink);
+  font-size: 10px;
+}
+
+.orders-table {
+  min-width: 920px;
+}
+
+.admin-action-popover {
+  position: fixed;
+  z-index: 120;
+  width: 170px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  padding: 5px;
+  box-shadow: 0 12px 30px rgba(40, 28, 22, 0.16);
+}
+
+.admin-action-popover button {
+  width: 100%;
+  height: 36px;
+  border: 0;
+  border-radius: 7px;
+  background: white;
+  padding: 0 9px;
+  text-align: left;
+  font-size: 11px;
+}
+
+.admin-action-popover button:hover,
+.admin-action-popover button:focus-visible {
+  background: #fff1ed;
+  color: var(--red);
+}
+
+.orders-table td {
+  max-width: 230px;
+  overflow-wrap: anywhere;
+}
+
+.orders-table .orders-payment-method,
+.orders-table .orders-payment-hint {
+  font-size: 10px;
+}
+
+.orders-table .orders-payment-hint {
+  color: #a86c19;
+}
+
+.pill.approval-menunggu,
+.pill.kitchen-menunggu-owner,
+.pill.kitchen-menunggu-pembayaran {
+  background: #fff3d9;
+  color: #a86c19;
+}
+
+.pill.approval-disetujui,
+.pill.kitchen-antrean,
+.pill.kitchen-diproses,
+.pill.kitchen-selesai {
+  background: #e9f7f0;
+  color: var(--green);
+}
+
+.pill.approval-dibatalkan {
+  background: #fff0ed;
+  color: var(--red-dark);
+}
+
+.orders-table td:last-child {
+  white-space: nowrap;
+}
+
+.order-approve-button,
+.order-cancel-button {
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.order-approve-button {
+  background: var(--red);
+  color: white;
+}
+
+.order-cancel-button {
+  margin-left: 5px;
+  border-color: #f0d7d2;
+  background: white;
+  color: var(--red-dark);
+}
+
+.orders-table .row-menu {
+  display: inline-block;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+
+.orders-empty {
+  padding: 28px 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
 @media (max-width: 640px) {
+  .orders-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .orders-toolbar .search-box {
+    width: 100%;
+  }
+
   .menu-dialog {
     max-height: calc(100svh - 24px);
     padding: 16px;
   }
+
 
   .menu-dialog-photo {
     height: 150px;

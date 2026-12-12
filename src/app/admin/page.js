@@ -2,9 +2,21 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { authFetch, clearTabSession, getTabRole } from "@/lib/client-auth";
 import { QRCodeSVG } from "qrcode.react";
 import InventoryPanel from "./inventory-panel";
+import OwnerDashboardPanel from "./owner-dashboard-panel";
+import ShowMore from "./show-more";
+import {
+  canCancelCashOrder,
+  canConfirmCashPayment,
+  filterOrders,
+  getKitchenDisplayStatus,
+  getOrderFilterCounts,
+  getOwnerApprovalStatus,
+  ORDER_FILTERS,
+} from "@/lib/order-presentation";
 import "./menu-dialog.css";
 
 async function safeJson(res) {
@@ -15,7 +27,7 @@ import {
   LayoutDashboard, ReceiptText, CreditCard, History, UtensilsCrossed,
   Package, WalletCards, BarChart3, CalendarCheck, ScrollText, Users,
   Settings, LogOut, Search, Bell, Plus, MoreHorizontal, Download, Printer,
-  TrendingUp, ShoppingBag, CircleDollarSign, Clock3
+  TrendingUp, CircleDollarSign
 } from "lucide-react";
 
 const navItems = [
@@ -66,9 +78,12 @@ export default function AdminPage() {
   const [orders, setOrders] = useState([]);
   const [menus, setMenus] = useState([]);
   const [operations, setOperations] = useState({});
+  const [adminDataLoaded, setAdminDataLoaded] = useState(false);
+  const [adminLoadError, setAdminLoadError] = useState("");
   const [active, setActive] = useState(null);
   const [search, setSearch] = useState("");
-  const [dropdown, setDropdown] = useState(null);
+  const [orderFilter, setOrderFilter] = useState("SEMUA");
+  const [actionPopover, setActionPopover] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [menuDialog, setMenuDialog] = useState(null);
   const [menuForm, setMenuForm] = useState(emptyMenuForm);
@@ -104,28 +119,53 @@ export default function AdminPage() {
     window.sessionStorage.setItem("sipenyet_admin_active_tab", tab);
   }
 
-  async function load() {
-    const [orderRes, menuRes, operationRes] = await Promise.all([
-      authFetch("/api/orders", { cache: "no-store" }),
-      authFetch("/api/menus", { cache: "no-store" }),
-      authFetch("/api/admin/operations", { cache: "no-store" }),
-    ]);
-    const [orderData, menuData, operationData] = await Promise.all([
-      safeJson(orderRes),
-      safeJson(menuRes),
-      safeJson(operationRes),
-    ]);
-    if ([orderRes, menuRes, operationRes].some((res) => res.status === 401 || res.status === 403)) {
-      clearTabSession();
-      router.replace("/login");
+  function toggleActionPopover(event, options) {
+    event.stopPropagation();
+    if (actionPopover?.id === options.id) {
+      setActionPopover(null);
       return;
     }
-    if (!orderRes.ok || !menuRes.ok || !operationRes.ok) {
-      throw new Error(orderData.error || menuData.error || operationData.error || "Data admin gagal diperbarui.");
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 170;
+    const menuHeight = options.type === "expense" ? 84 : 48;
+    const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
+    const left = Math.min(Math.max(8, rect.right - menuWidth), maxLeft);
+    const top = rect.bottom + menuHeight + 8 <= window.innerHeight - 8
+      ? rect.bottom + 8
+      : Math.max(8, rect.top - menuHeight - 8);
+    setActionPopover({ ...options, top, left });
+  }
+
+  async function load() {
+    try {
+      const [orderRes, menuRes, operationRes] = await Promise.all([
+        authFetch("/api/orders", { cache: "no-store" }),
+        authFetch("/api/menus", { cache: "no-store" }),
+        authFetch("/api/admin/operations", { cache: "no-store" }),
+      ]);
+      const [orderData, menuData, operationData] = await Promise.all([
+        safeJson(orderRes),
+        safeJson(menuRes),
+        safeJson(operationRes),
+      ]);
+      if ([orderRes, menuRes, operationRes].some((res) => res.status === 401 || res.status === 403)) {
+        clearTabSession();
+        router.replace("/login");
+        return;
+      }
+      if (!orderRes.ok || !menuRes.ok || !operationRes.ok) {
+        throw new Error(orderData.error || menuData.error || operationData.error || "Data admin gagal diperbarui.");
+      }
+      setOrders(orderData.orders || []);
+      setMenus(menuData.menus || []);
+      setOperations(operationData.data || {});
+      setAdminDataLoaded(true);
+      setAdminLoadError("");
+    } catch (error) {
+      setAdminLoadError(error.message || "Data dashboard gagal diperbarui.");
+      throw error;
     }
-    setOrders(orderData.orders || []);
-    setMenus(menuData.menus || []);
-    setOperations(operationData.data || {});
   }
 
   async function refreshAdminData() {
@@ -139,8 +179,9 @@ export default function AdminPage() {
       router.replace("/login");
       return;
     }
-    const start = window.setTimeout(load, 0);
-    const timer = setInterval(load, 8000);
+    const refresh = () => load().catch(() => {});
+    const start = window.setTimeout(refresh, 0);
+    const timer = setInterval(refresh, 8000);
     return () => { window.clearTimeout(start); clearInterval(timer); };
   }, [router]);
 
@@ -177,11 +218,23 @@ export default function AdminPage() {
   }, [reportPeriod, customStartDate, customEndDate, financeRefreshKey]);
 
   useEffect(() => {
-    function close(event) {
-      if (!event.target.closest(".row-menu")) setDropdown(null);
+    function closeOutside(event) {
+      if (event.target instanceof Element && event.target.closest(".row-menu, .admin-action-popover")) return;
+      setActionPopover(null);
     }
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
+
+    function closeOnViewportChange() {
+      setActionPopover(null);
+    }
+
+    document.addEventListener("click", closeOutside);
+    document.addEventListener("scroll", closeOnViewportChange, true);
+    window.addEventListener("resize", closeOnViewportChange);
+    return () => {
+      document.removeEventListener("click", closeOutside);
+      document.removeEventListener("scroll", closeOnViewportChange, true);
+      window.removeEventListener("resize", closeOnViewportChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -321,7 +374,7 @@ export default function AdminPage() {
 
   function openOperationDialog(type, defaults = {}) {
     const today = jakartaDate();
-    setDropdown(null);
+    setActionPopover(null);
     setOperationDialog({ type, item: defaults.id ? defaults : null, order: defaults.order || null });
 
     if (type === "expenses") {
@@ -528,15 +581,18 @@ export default function AdminPage() {
     URL.revokeObjectURL(url);
   }
 
-  const paid = orders.filter((order) => order.payment.status === "DIBAYAR").reduce((sum, order) => sum + order.payment.amount, 0);
-  const activeOrders = orders.filter((order) => ["DITERIMA", "DIPROSES"].includes(order.status)).length;
-  const filteredOrders = orders.filter((order) => order.number.toLowerCase().includes(search.toLowerCase()) || order.items.some((item) => item.name.toLowerCase().includes(search.toLowerCase())));
+  const filteredOrders = filterOrders(orders, search, orderFilter);
+  const orderFilterCounts = getOrderFilterCounts(orders);
   const menuCategories = [...new Set(menus.map((menu) => menu.category))].sort((a, b) => a.localeCompare(b, "id"));
   const settings = operations.settings || {};
   const visibleExpenses = (operations.expenses || []).filter((item) => expenseCategory === "Semua" || item.category === expenseCategory);
   const visibleExpenseTotal = visibleExpenses.reduce((total, item) => total + Number(item.amount), 0);
   const lowStockItems = (operations.inventory || []).filter((item) => item.quantity <= item.minimum);
   const unpaidOrders = orders.filter((order) => order.payment.status !== "DIBAYAR" && order.status !== "DIBATALKAN");
+  const notifications = [
+    ...unpaidOrders.map((order) => ({ id: `payment-${order.id}`, type: "payment", order })),
+    ...lowStockItems.map((item) => ({ id: `stock-${item.id}`, type: "stock", item })),
+  ];
   const alertCount = unpaidOrders.length + lowStockItems.length;
   const operationTitle = operationDialog ? {
     expenses: operationDialog.item ? "Edit Biaya Operasional" : "Tambah Biaya Operasional",
@@ -576,60 +632,135 @@ export default function AdminPage() {
           : "Ya, Hapus";
 
   return (
-    <main className="dashboard-shell" onClick={() => dropdown && setDropdown(null)}>
+    <main className={`dashboard-shell${active === "Dashboard" ? " owner-dashboard-shell" : ""}`}>
       <aside className="sidebar">
-        <div className="brand dashboard-brand"><div className="brand-mark"><img src="/sipenyet-logo.webp" alt="Logo SIPENYET" /></div><div><strong>SIPENYET</strong><span>Admin</span></div></div>
+        <div className="brand dashboard-brand"><div className="brand-mark"><img src="/sipenyet-logo.webp" alt="Logo SIPENYET" /></div><div><strong>SIPENYET</strong><span>{active === "Dashboard" ? "Owner Warung" : "Admin"}</span></div></div>
         <nav>
-          {navItems.map(([label, Icon]) => <button key={label} className={active === label ? "active" : ""} disabled={!active} onClick={() => selectTab(label)}><Icon size={18} />{label}</button>)}
+          {navItems.map(([label, Icon]) => <button key={label} className={`${active === label ? "active" : ""}${active === "Dashboard" && label === "Dashboard" ? " owner-dashboard-active" : ""}`} disabled={!active} onClick={() => selectTab(label)}><Icon size={18} />{label}</button>)}
         </nav>
         <button className="logout" onClick={() => setConfirm({ kind: "logout" })}><LogOut size={19} />Keluar</button>
       </aside>
 
       <section className="dashboard-main">
         <header className="dashboard-header">
-          <div><span>Selamat datang kembali</span><h1>{active || "Memuat..."}</h1></div>
-          <div className="header-actions"><button aria-label={`Notifikasi (${alertCount})`} onClick={() => setNotificationDialog(true)}><Bell size={19} />{alertCount > 0 && <b />}</button></div>
+          <div>
+            <span>{active === "Dashboard" ? "Ringkasan Eksekutif · Pemilik Warung" : "Selamat datang kembali"}</span>
+            <h1>{active === "Dashboard" ? "Dashboard Owner" : active || "Memuat..."}</h1>
+          </div>
+          <div className="header-actions">
+            {active === "Dashboard" && (
+              <span className="owner-period-chip">
+                Periode: {new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", month: "short", year: "numeric" }).format(new Date())}
+              </span>
+            )}
+            <button type="button" className={active === "Dashboard" ? "owner-notification-button" : ""} aria-label={`Notifikasi (${alertCount})`} onClick={() => setNotificationDialog(true)}>
+              <Bell size={19} />
+              {alertCount > 0 && (active === "Dashboard" ? <b className="owner-notification-count">{alertCount}</b> : <b />)}
+            </button>
+          </div>
         </header>
         {!active && <section className="table-card" role="status">Memuat halaman...</section>}
         {notice && <div className="admin-notice">{notice}<button onClick={() => setNotice("")}>×</button></div>}
+        {adminLoadError && (adminDataLoaded || active !== "Dashboard") && (
+          <div className="admin-load-error" role="alert">
+            <span>{adminLoadError}{adminDataLoaded ? " Data terakhir tetap ditampilkan." : ""}</span>
+            <button type="button" onClick={() => load().catch(() => {})}>Coba lagi</button>
+          </div>
+        )}
 
-        {["Dashboard", "Pesanan"].includes(active) && (
-          <>
-            {active === "Dashboard" && (
-              <div className="stat-grid">
-                <article><div className="stat-icon red"><ShoppingBag size={20} /></div><div><span>Pesanan Aktif</span><strong>{activeOrders}</strong><small><TrendingUp size={13} /> Perlu dipantau</small></div></article>
-                <article><div className="stat-icon green"><CircleDollarSign size={20} /></div><div><span>Pendapatan Dibayar</span><strong>Rp{paid.toLocaleString("id-ID")}</strong><small>Hari ini</small></div></article>
-                <article><div className="stat-icon amber"><Clock3 size={20} /></div><div><span>Pesanan Baru</span><strong>{orders.filter((order) => order.status === "DITERIMA").length}</strong></div></article>
-                <article><div className="stat-icon blue"><ReceiptText size={20} /></div><div><span>Total Pesanan</span><strong>{orders.length}</strong></div></article>
-              </div>
-            )}
-            <section className="table-card">
-              <div className="table-toolbar"><h2>Daftar Pesanan</h2><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari pesanan..." /></div></div>
-              <div className="table-wrap"><table><thead><tr><th>Nomor</th><th>Layanan</th><th>Rincian</th><th>Pembayaran</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
-                {filteredOrders.map((order) => (
+        {active === "Dashboard" && (
+          adminDataLoaded ? (
+            <OwnerDashboardPanel
+              orders={orders}
+              menus={menus}
+              operations={operations}
+              onSelectTab={selectTab}
+              onOpenMenu={(menu) => openMenuDialog("detail", menu)}
+              onOpenReport={(startDate, endDate) => {
+                setCustomStartDate(startDate);
+                setCustomEndDate(endDate);
+                setReportPeriod("custom");
+                selectTab("Rekap Penjualan");
+              }}
+            />
+          ) : (
+            <section className="owner-dashboard-state" role="status">
+              <span className="owner-dashboard-spinner" />
+              <strong>{adminLoadError ? "Dashboard belum dapat dimuat" : "Memuat ringkasan dashboard..."}</strong>
+              <p>{adminLoadError || "Menghubungkan data pesanan, pembayaran, menu, dan persediaan."}</p>
+              {adminLoadError && <button type="button" onClick={() => load().catch(() => {})}>Coba lagi</button>}
+            </section>
+          )
+        )}
+
+        {active === "Pesanan" && (
+          <section className="table-card">
+            <div className="table-toolbar orders-toolbar">
+              <div><h2>Daftar Pesanan</h2><p className="orders-subtitle">Pantau pembayaran, persetujuan, dan status dapur.</p></div>
+              <label className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari nomor atau menu..." aria-label="Cari pesanan" /></label>
+            </div>
+            <div className="orders-filters" role="group" aria-label="Filter status pesanan">
+              {ORDER_FILTERS.map(({ key, label }) => (
+                <button
+                  type="button"
+                  key={key}
+                  className={orderFilter === key ? "active" : ""}
+                  aria-pressed={orderFilter === key}
+                  onClick={() => setOrderFilter(key)}
+                >
+                  {label}<span>{orderFilterCounts[key]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="table-wrap"><table className="orders-table"><thead><tr><th>Nomor</th><th>Layanan</th><th>Rincian</th><th>Pembayaran</th><th>Persetujuan Owner</th><th>Status Dapur</th><th>Aksi</th></tr></thead><tbody>
+              <ShowMore
+                key={`${active}-${search}-${orderFilter}`}
+                items={filteredOrders}
+                renderItem={(order) => (
                   <tr key={order.id}>
                     <td><strong>{order.number}</strong><small>{new Date(order.createdAt).toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" })}</small></td>
                     <td>{order.serviceType === "DINE_IN" ? `Meja ${order.tableNumber}` : "Takeaway"}</td>
                     <td>{order.items.map((item) => `${item.quantity}x ${item.name}`).join(", ")}</td>
-                    <td><span className={`pill ${order.payment.status === "DIBAYAR" ? "paid" : "pending"}`}>{order.payment.status.replaceAll("_", " ")}</span>{order.payment.method === "Tunai" && order.payment.status !== "DIBAYAR" && <button className="text-action" onClick={() => setConfirm({ kind: "payment", order })}>Konfirmasi</button>}</td>
-                    <td><span className={`pill status-${order.status.toLowerCase()}`}>{order.status}</span></td>
-                    <td className="row-menu">
-                      <button className="icon-button small" aria-label={`Tindakan ${order.number}`} onClick={(event) => { event.stopPropagation(); setDropdown(dropdown === order.id ? null : order.id); }}><MoreHorizontal size={17} /></button>
-                      {dropdown === order.id && <div className="action-menu"><button onClick={() => { setOrderDialog(order); setDropdown(null); }}>Lihat Detail</button>{order.status === "DITERIMA" && <button onClick={() => openOperationDialog("cancel", { order })}>Batalkan Pesanan</button>}</div>}
+                    <td>
+                      <span className={`pill ${order.payment.status === "DIBAYAR" ? "paid" : "pending"}`}>{order.payment.status.replaceAll("_", " ")}</span>
+                      <small className="orders-payment-method">{order.payment.method}</small>
+                      {canConfirmCashPayment(order) && <small className="orders-payment-hint">Menunggu konfirmasi tunai</small>}
+                    </td>
+                    <td><span className={`pill approval-${getOwnerApprovalStatus(order).toLowerCase()}`}>{getOwnerApprovalStatus(order)}</span></td>
+                    <td><span className={`pill kitchen-${getKitchenDisplayStatus(order).toLowerCase().replaceAll(" ", "-")}`}>{getKitchenDisplayStatus(order)}</span></td>
+                    <td>
+                      {canConfirmCashPayment(order) && <button className="order-approve-button" type="button" onClick={() => setConfirm({ kind: "payment", order })}>Setujui</button>}
+                      {canCancelCashOrder(order) && <button className="order-cancel-button" type="button" onClick={() => openOperationDialog("cancel", { order })}>Batalkan</button>}
+                      <div className="row-menu">
+                        <button
+                          className="icon-button small"
+                          type="button"
+                          aria-label={`Tindakan ${order.number}`}
+                          aria-haspopup="menu"
+                          aria-expanded={actionPopover?.id === `order-${order.id}`}
+                          onClick={(event) => toggleActionPopover(event, { id: `order-${order.id}`, type: "order", order })}
+                        >
+                          <MoreHorizontal size={17} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
-              </tbody></table></div>
-            </section>
-          </>
+                )}
+                renderMore={(remaining, onClick, expanded) => (
+                  <tr><td colSpan={7}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>
+                )}
+              />
+              {filteredOrders.length === 0 && <tr><td className="orders-empty" colSpan={7}>Tidak ada pesanan untuk filter ini.</td></tr>}
+            </tbody></table></div>
+          </section>
         )}
 
         {active === "Pembayaran" && (
-          <section className="table-card"><div className="table-toolbar"><h2>Daftar Pembayaran</h2></div><div className="table-wrap"><table><thead><tr><th>Nomor</th><th>Metode</th><th>Status</th><th>Nominal</th><th>Aksi</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.number}</strong></td><td>{order.payment.method}</td><td><span className={`pill ${order.payment.status === "DIBAYAR" ? "paid" : "pending"}`}>{order.payment.status.replaceAll("_", " ")}</span></td><td>Rp{order.payment.amount.toLocaleString("id-ID")}</td><td><button className="text-action" onClick={() => setPaymentDialog(order)}>{order.payment.status === "DIBAYAR" ? "Lihat Bukti" : "Detail Pembayaran"}</button>{order.payment.method === "Tunai" && order.payment.status !== "DIBAYAR" && <button className="text-action" onClick={() => setConfirm({ kind: "payment", order })}>Konfirmasi</button>}</td></tr>)}</tbody></table></div></section>
+          <section className="table-card"><div className="table-toolbar"><h2>Daftar Pembayaran</h2></div><div className="table-wrap"><table><thead><tr><th>Nomor</th><th>Metode</th><th>Status</th><th>Nominal</th><th>Aksi</th></tr></thead><tbody><ShowMore items={orders} renderItem={(order) => <tr key={order.id}><td><strong>{order.number}</strong></td><td>{order.payment.method}</td><td><span className={`pill ${order.payment.status === "DIBAYAR" ? "paid" : "pending"}`}>{order.payment.status.replaceAll("_", " ")}</span></td><td>Rp{order.payment.amount.toLocaleString("id-ID")}</td><td><button className="text-action" onClick={() => setPaymentDialog(order)}>{order.payment.status === "DIBAYAR" ? "Lihat Bukti" : "Detail Pembayaran"}</button>{canConfirmCashPayment(order) && <button className="text-action" onClick={() => setConfirm({ kind: "payment", order })}>Konfirmasi</button>}</td></tr>} renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>} /></tbody></table></div></section>
         )}
 
         {active === "Riwayat Transaksi" && (
-          <section className="table-card"><div className="table-toolbar"><h2>Riwayat Transaksi</h2><button className="primary-button compact" onClick={exportReport}><Download size={16} /> Ekspor</button></div><div className="table-wrap"><table><thead><tr><th>Nomor</th><th>Tanggal</th><th>Status Pesanan</th><th>Pembayaran</th><th>Total</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.number}</strong></td><td>{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</td><td>{order.status}</td><td>{order.payment.status.replaceAll("_", " ")}</td><td>Rp{order.payment.amount.toLocaleString("id-ID")}</td></tr>)}</tbody></table></div></section>
+          <section className="table-card"><div className="table-toolbar"><h2>Riwayat Transaksi</h2><button className="primary-button compact" onClick={exportReport}><Download size={16} /> Ekspor</button></div><div className="table-wrap"><table><thead><tr><th>Nomor</th><th>Tanggal</th><th>Status Pesanan</th><th>Pembayaran</th><th>Total</th></tr></thead><tbody><ShowMore items={orders} renderItem={(order) => <tr key={order.id}><td><strong>{order.number}</strong></td><td>{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</td><td>{order.status}</td><td>{order.payment.status.replaceAll("_", " ")}</td><td>Rp{order.payment.amount.toLocaleString("id-ID")}</td></tr>} renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>} /></tbody></table></div></section>
         )}
 
         {active === "Kelola Menu" && (
@@ -688,15 +819,28 @@ export default function AdminPage() {
                   <tbody>
                     {visibleExpenses.length === 0 ? (
                       <tr><td colSpan={5} className="expense-empty">Belum ada biaya untuk kategori ini.</td></tr>
-                    ) : visibleExpenses.map((item) => (
-                      <tr key={item.id}>
-                        <td>{formatDate(item.date)}</td><td>{item.category}</td><td>{item.name}</td><td>{formatRupiah(item.amount)}</td>
-                        <td className="row-menu">
-                          <button className="icon-button small" aria-label={`Tindakan biaya ${item.name}`} onClick={(event) => { event.stopPropagation(); setDropdown(dropdown === item.id ? null : item.id); }}><MoreHorizontal size={17} /></button>
-                          {dropdown === item.id && <div className="action-menu"><button onClick={() => openOperationDialog("expenses", item)}>Edit</button><button onClick={() => setConfirm({ kind: "expense-delete", id: item.id })}>Hapus</button></div>}
-                        </td>
-                      </tr>
-                    ))}
+                    ) : <ShowMore
+                      key={expenseCategory}
+                      items={visibleExpenses}
+                      renderItem={(item) => (
+                        <tr key={item.id}>
+                          <td>{formatDate(item.date)}</td><td>{item.category}</td><td>{item.name}</td><td>{formatRupiah(item.amount)}</td>
+                          <td className="row-menu">
+                            <button
+                              className="icon-button small"
+                              type="button"
+                              aria-label={`Tindakan biaya ${item.name}`}
+                              aria-haspopup="menu"
+                              aria-expanded={actionPopover?.id === `expense-${item.id}`}
+                              onClick={(event) => toggleActionPopover(event, { id: `expense-${item.id}`, type: "expense", item })}
+                            >
+                              <MoreHorizontal size={17} />
+                            </button>
+                          </td>
+                        </tr>
+                      )}
+                      renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>}
+                    />}
                   </tbody>
                   {visibleExpenses.length > 0 && <tfoot>
                     <tr><th colSpan="3">Total daftar pengeluaran</th><th>{formatRupiah(visibleExpenseTotal)}</th><th /></tr>
@@ -749,7 +893,10 @@ export default function AdminPage() {
               <table>
                 <thead><tr><th>Nomor</th><th>Waktu</th><th>Metode</th><th>Pembayaran</th><th>Total</th></tr></thead>
                 <tbody>
-                  {(financialReport?.orders || []).map((order) => (
+                  <ShowMore
+                    key={`${reportPeriod}-${customStartDate}-${customEndDate}`}
+                    items={financialReport?.orders || []}
+                    renderItem={(order) => (
                     <tr key={order.id}>
                       <td><strong>{order.number}</strong></td>
                       <td>{new Date(order.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</td>
@@ -757,7 +904,9 @@ export default function AdminPage() {
                       <td><span className={`pill ${order.paymentStatus === "DIBAYAR" ? "paid" : "pending"}`}>{order.paymentStatus.replaceAll("_", " ")}</span></td>
                       <td>{formatRupiah(order.amount)}</td>
                     </tr>
-                  ))}
+                    )}
+                    renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>}
+                  />
                 </tbody>
               </table>
               {!financeLoading && !financeError && !financialReport?.orders?.length && <p className="expense-empty">Tidak ada transaksi pada periode ini.</p>}
@@ -766,15 +915,15 @@ export default function AdminPage() {
         )}
 
         {active === "Closing Harian" && (
-          <section className="table-card"><div className="table-toolbar"><h2>Closing Harian</h2><button className="primary-button compact" onClick={() => openOperationDialog("closings")}>Buat Closing</button></div><div className="table-wrap"><table><thead><tr><th>Tanggal</th><th>Penjualan</th><th>Pengeluaran</th><th>Bersih</th><th>Catatan</th></tr></thead><tbody>{(operations.closings || []).map((item) => <tr key={item.id}><td>{formatDate(item.date)}</td><td>Rp{item.sales.toLocaleString("id-ID")}</td><td>Rp{item.expenses.toLocaleString("id-ID")}</td><td>Rp{item.net.toLocaleString("id-ID")}</td><td>{item.note || "-"}</td></tr>)}</tbody></table></div></section>
+          <section className="table-card"><div className="table-toolbar"><h2>Closing Harian</h2><button className="primary-button compact" onClick={() => openOperationDialog("closings")}>Buat Closing</button></div><div className="table-wrap"><table><thead><tr><th>Tanggal</th><th>Penjualan</th><th>Pengeluaran</th><th>Bersih</th><th>Catatan</th></tr></thead><tbody><ShowMore items={operations.closings || []} renderItem={(item) => <tr key={item.id}><td>{formatDate(item.date)}</td><td>Rp{item.sales.toLocaleString("id-ID")}</td><td>Rp{item.expenses.toLocaleString("id-ID")}</td><td>Rp{item.net.toLocaleString("id-ID")}</td><td>{item.note || "-"}</td></tr>} renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>} /></tbody></table></div></section>
         )}
 
         {active === "Audit Log" && (
-          <section className="table-card"><div className="table-toolbar"><h2>Audit Log</h2></div><div className="table-wrap"><table><thead><tr><th>Waktu</th><th>Tindakan</th><th>Detail</th></tr></thead><tbody>{(operations.audit || []).map((item) => <tr key={item.id}><td>{new Date(item.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</td><td><span className="pill">{item.action}</span></td><td>{item.detail}</td></tr>)}</tbody></table></div></section>
+          <section className="table-card"><div className="table-toolbar"><h2>Audit Log</h2></div><div className="table-wrap"><table><thead><tr><th>Waktu</th><th>Tindakan</th><th>Detail</th></tr></thead><tbody><ShowMore items={operations.audit || []} renderItem={(item) => <tr key={item.id}><td>{new Date(item.createdAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</td><td><span className="pill">{item.action}</span></td><td>{item.detail}</td></tr>} renderMore={(remaining, onClick, expanded) => <tr><td colSpan={3}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>} /></tbody></table></div></section>
         )}
 
         {active === "Kelola Pengguna" && (
-          <section className="table-card"><div className="table-toolbar"><h2>Pengguna Internal</h2><button className="primary-button compact" onClick={() => openOperationDialog("users")}><Plus size={16} /> Tambah Pengguna</button></div><div className="table-wrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{(operations.users || []).map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{item.role}</td><td><span className={`pill ${item.active ? "paid" : "pending"}`}>{item.active ? "Aktif" : "Nonaktif"}</span></td><td><button className="text-action" onClick={() => setConfirm({ kind: "user-status", user: item })}>{item.active ? "Nonaktifkan" : "Aktifkan"}</button></td></tr>)}</tbody></table></div></section>
+          <section className="table-card"><div className="table-toolbar"><h2>Pengguna Internal</h2><button className="primary-button compact" onClick={() => openOperationDialog("users")}><Plus size={16} /> Tambah Pengguna</button></div><div className="table-wrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Status</th><th>Aksi</th></tr></thead><tbody><ShowMore items={operations.users || []} renderItem={(item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.email}</td><td>{item.role}</td><td><span className={`pill ${item.active ? "paid" : "pending"}`}>{item.active ? "Aktif" : "Nonaktif"}</span></td><td><button className="text-action" onClick={() => setConfirm({ kind: "user-status", user: item })}>{item.active ? "Nonaktifkan" : "Aktifkan"}</button></td></tr>} renderMore={(remaining, onClick, expanded) => <tr><td colSpan={5}><button className="load-more-button" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button></td></tr>} /></tbody></table></div></section>
         )}
 
         {active === "Pengaturan Sistem" && (
@@ -875,7 +1024,7 @@ export default function AdminPage() {
 
               {operationDialog.type === "cancel" && (
                 <>
-                  <p className="admin-dialog-description">Pesanan <strong>{operationDialog.order.number}</strong> akan dibatalkan. Tindakan ini tidak dapat dibatalkan.</p>
+                  <p className="admin-dialog-description">Pesanan tunai <strong>{operationDialog.order.number}</strong> akan dibatalkan. Tindakan ini tidak dapat dibatalkan.{operationDialog.order.payment.status === "DIBAYAR" ? " Pengembalian uang perlu diproses secara manual." : ""}</p>
                   <label>Alasan pembatalan<textarea value={operationForm.reason} onChange={(event) => setOperationForm({ ...operationForm, reason: event.target.value })} minLength={3} maxLength={500} rows={4} required /></label>
                 </>
               )}
@@ -957,7 +1106,7 @@ export default function AdminPage() {
             )}
             <footer className="menu-dialog-footer">
               <button type="button" onClick={() => setPaymentDialog(null)}>Tutup</button>
-              {paymentDialog.payment.method === "Tunai" && paymentDialog.payment.status !== "DIBAYAR" && (
+              {canConfirmCashPayment(paymentDialog) && (
                 <button type="button" className="primary-button compact" onClick={() => { setConfirm({ kind: "payment", order: paymentDialog }); setPaymentDialog(null); }}>Konfirmasi Pembayaran</button>
               )}
             </footer>
@@ -973,16 +1122,22 @@ export default function AdminPage() {
               <button type="button" aria-label="Tutup" onClick={() => setNotificationDialog(false)}>×</button>
             </header>
             <div className="notification-list">
-              {unpaidOrders.map((order) => (
-                <button key={order.id} type="button" onClick={() => { selectTab("Pembayaran"); setNotificationDialog(false); }}>
-                  <strong>Pembayaran belum lunas</strong><span>Pesanan {order.number} · {order.payment.method}</span>
-                </button>
-              ))}
-              {lowStockItems.map((item) => (
-                <button key={item.id} type="button" onClick={() => { selectTab("Persediaan"); setNotificationDialog(false); }}>
-                  <strong>Stok hampir habis</strong><span>{item.name} · tersisa {item.quantity} {item.unit}</span>
-                </button>
-              ))}
+              <ShowMore
+                key="notifications"
+                items={notifications}
+                renderItem={(notification) => notification.type === "payment" ? (
+                  <button key={notification.id} type="button" onClick={() => { selectTab("Pembayaran"); setNotificationDialog(false); }}>
+                    <strong>Pembayaran belum lunas</strong><span>Pesanan {notification.order.number} · {notification.order.payment.method}</span>
+                  </button>
+                ) : (
+                  <button key={notification.id} type="button" onClick={() => { selectTab("Persediaan"); setNotificationDialog(false); }}>
+                    <strong>Stok hampir habis</strong><span>{notification.item.name} · tersisa {notification.item.quantity} {notification.item.unit}</span>
+                  </button>
+                )}
+                renderMore={(remaining, onClick, expanded) => (
+                  <button className="load-more-button notification-load-more" type="button" onClick={onClick}>{expanded ? "Lihat lebih sedikit" : `Lihat lainnya (${remaining})`}</button>
+                )}
+              />
               {alertCount === 0 && <p>Tidak ada notifikasi baru.</p>}
             </div>
           </section>
@@ -1024,6 +1179,34 @@ export default function AdminPage() {
             </div>
           </section>
         </div>
+      )}
+      {actionPopover && typeof document !== "undefined" && createPortal(
+        <div
+          className="admin-action-popover"
+          role="menu"
+          style={{ top: actionPopover.top, left: actionPopover.left }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {actionPopover.type === "order" ? (
+            <button type="button" role="menuitem" onClick={() => {
+              setOrderDialog(actionPopover.order);
+              setActionPopover(null);
+            }}>
+              Lihat Detail
+            </button>
+          ) : (
+            <>
+              <button type="button" role="menuitem" onClick={() => openOperationDialog("expenses", actionPopover.item)}>Edit</button>
+              <button type="button" role="menuitem" onClick={() => {
+                setConfirm({ kind: "expense-delete", id: actionPopover.item.id });
+                setActionPopover(null);
+              }}>
+                Hapus
+              </button>
+            </>
+          )}
+        </div>,
+        document.body,
       )}
     </main>
   );

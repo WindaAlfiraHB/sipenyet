@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, ShoppingBag, Plus, Minus, ChevronRight } from "lucide-react";
+import { Search, ShoppingBag, Plus, Minus, ChevronRight, MapPin } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -77,6 +77,8 @@ export default function Home() {
     (activeCategory === "Semua" || menu.category === activeCategory) &&
     menu.name.toLowerCase().includes(search.toLowerCase())
   );
+  const featuredMenus = filtered.filter((menu) => menu.available).slice(0, 3);
+  const availableCount = menus.filter((menu) => menu.available).length;
   const cartItems = Object.values(cart).filter((item) => item.quantity > 0);
   const total = useMemo(() => cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0), [cartItems]);
 
@@ -105,9 +107,12 @@ export default function Home() {
           <div className="brand-mark"><img src="/sipenyet-logo.webp" alt="Logo SIPENYET" /></div>
           <div><strong>SIPENYET</strong><span>Ayam Penyet Barokah</span></div>
         </div>
-        <button className="icon-button" aria-label="Keranjang" onClick={openCheckout}>
-          <ShoppingBag size={21} /><span>{cartItems.reduce((sum, item) => sum + item.quantity, 0)}</span>
-        </button>
+        <div className="customer-header-actions">
+          <span className="customer-location"><MapPin size={13} /> Pesan Lokal</span>
+          <button className="icon-button" aria-label="Keranjang" onClick={openCheckout}>
+            <ShoppingBag size={18} /><span>{cartItems.reduce((sum, item) => sum + item.quantity, 0)}</span>
+          </button>
+        </div>
       </header>
 
       <section className="menu-hero">
@@ -123,10 +128,34 @@ export default function Home() {
         <div className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari menu..." /></div>
       </div>
 
+      {activeCategory !== null && !menuError && (
+        <section className="customer-menu-notice" aria-live="polite">
+          <div><strong>Menu siap menemani harimu</strong><span>{availableCount} menu tersedia untuk dipesan.</span></div>
+          <span className="live-badge"><i /> LIVE</span>
+        </section>
+      )}
+
       {activeCategory === null ? (
         <section className="menu-grid" role="status">Memuat menu...</section>
       ) : (
         <>
+          {activeCategory === "Semua" && search.trim() === "" && featuredMenus.length > 0 && (
+            <section className="featured-section" aria-label="Pilihan menu">
+              <div className="customer-section-heading">
+                <h2>Menu Pilihan</h2>
+                <span>Pilihan untuk santapanmu</span>
+              </div>
+              <div className="featured-grid">
+                {featuredMenus.map((menu, index) => (
+                  <button className="featured-card" key={menu.id} aria-label={`Tambah ${menu.name}`} onClick={() => changeQuantity(menu, 1)}>
+                    <span>{index === 2 ? "PILIHAN HARI INI" : `MENU PILIHAN ${index + 1}`}</span>
+                    <strong>{menu.name}</strong>
+                    <small>Rp{menu.price.toLocaleString("id-ID")}</small>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <nav className="category-tabs" aria-label="Kategori menu">
             {categories.map((category) => (
               <button key={category} className={activeCategory === category ? "active" : ""} onClick={() => selectCategory(category)}>{category}</button>
@@ -135,40 +164,40 @@ export default function Home() {
 
           <section className="menu-grid">
             {filtered.map((menu, index) => (
-          <motion.article
-            className={`menu-card ${!menu.available ? "unavailable" : ""}`}
-            key={menu.id}
-            layout
-            initial={reduceMotion ? false : { opacity: 0, y: 20 }}
-            animate={{ opacity: menu.available ? 1 : 0.72, y: 0 }}
-            whileHover={reduceMotion ? undefined : {
-              y: -5,
-              scale: 1.02,
-              boxShadow: "0 14px 30px rgba(70,48,40,.09)",
-            }}
-            transition={{ duration: 0.35, delay: Math.min(index * 0.06, 0.3), ease: "easeOut" }}
-          >
-            <div className="menu-image">{menu.image ? <img src={menu.image} alt={menu.name} loading="lazy" decoding="async" /> : <span>{menu.emoji}</span>}{!menu.available && <b>Habis</b>}</div>
-            <div className="menu-info">
-              <span className="menu-category">{menu.category}</span>
-              <h2>{menu.name}</h2>
-              <p>{menu.description}</p>
-              <div className="menu-bottom">
-                <strong>Rp{menu.price.toLocaleString("id-ID")}</strong>
-                {menu.available && (
-                  cart[menu.id]?.quantity ? (
-                    <div className="quantity-control">
-                      <button onClick={() => changeQuantity(menu, -1)} aria-label={`Kurangi ${menu.name}`}><Minus size={15} /></button>
-                      <span>{cart[menu.id].quantity}</span>
-                      <button onClick={() => changeQuantity(menu, 1)} aria-label={`Tambah ${menu.name}`}><Plus size={15} /></button>
-                    </div>
-                  ) : (
-                    <button className="add-button" onClick={() => changeQuantity(menu, 1)} aria-label={`Tambah ${menu.name}`}><Plus size={18} /></button>
-                  )
-                )}
-              </div>
-            </div>
-          </motion.article>
+              <motion.article
+                className={`menu-card ${!menu.available ? "unavailable" : ""}`}
+                key={menu.id}
+                layout
+                initial={reduceMotion ? false : { opacity: 0, y: 20 }}
+                animate={{ opacity: menu.available ? 1 : 0.72, y: 0 }}
+                whileHover={reduceMotion ? undefined : {
+                  y: -5,
+                  scale: 1.02,
+                  boxShadow: "0 14px 30px rgba(70,48,40,.09)",
+                }}
+                transition={{ duration: 0.35, delay: Math.min(index * 0.06, 0.3), ease: "easeOut" }}
+              >
+                <div className="menu-image">{menu.image ? <img src={menu.image} alt={menu.name} loading="lazy" decoding="async" /> : <span>{menu.emoji}</span>}{!menu.available && <b>Habis</b>}</div>
+                <div className="menu-info">
+                  <span className="menu-category">{menu.category}</span>
+                  <h2>{menu.name}</h2>
+                  <p>{menu.description}</p>
+                  <div className="menu-bottom">
+                    <strong>Rp{menu.price.toLocaleString("id-ID")}</strong>
+                    {menu.available && (
+                      cart[menu.id]?.quantity ? (
+                        <div className="quantity-control">
+                          <button onClick={() => changeQuantity(menu, -1)} aria-label={`Kurangi ${menu.name}`}><Minus size={15} /></button>
+                          <span>{cart[menu.id].quantity}</span>
+                          <button onClick={() => changeQuantity(menu, 1)} aria-label={`Tambah ${menu.name}`}><Plus size={15} /></button>
+                        </div>
+                      ) : (
+                        <button className="add-button" onClick={() => changeQuantity(menu, 1)} aria-label={`Tambah ${menu.name}`}><Plus size={18} /></button>
+                      )
+                    )}
+                  </div>
+                </div>
+              </motion.article>
             ))}
           </section>
         </>
